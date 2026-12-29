@@ -77,26 +77,20 @@ def test_rule_replacement_removes_only_the_changed_sequence():
     )
 
 
-def test_ipv4_neighbor_filter_display_context_is_normalized():
+def test_ipv4_neighbor_filter_uses_address_family_for_delta_and_comparison():
     desired = DESIRED.replace(
         " network 10.255.0.1/32",
-        " neighbor 10.10.13.1 prefix-list TEST out\n network 10.255.0.1/32",
+        " network 10.255.0.1/32\n address-family ipv4\n  neighbor 10.10.13.1 prefix-list TEST out",
     )
-    current = running(
-        DESIRED.replace(
-            " network 10.255.0.1/32",
-            " network 10.255.0.1/32\n address-family ipv4\n"
-            "    neighbor 10.10.13.1 prefix-list TEST out",
-        )
-    )
+    current = running(desired)
     assert make_plan("172.31.250.11", current, desired).commands == ""
-    # An IPv6 attachment must not count as a matching IPv4 attachment.
-    assert (
-        "neighbor 10.10.13.1 prefix-list TEST out"
-        in make_plan(
-            "172.31.250.11", current.replace("address-family ipv4", "address-family ipv6"), desired
-        ).commands
+    ipv6_only = current.replace("address-family ipv4", "address-family ipv6")
+    assert make_plan("172.31.250.11", ipv6_only, desired).commands == (
+        "router bgp 65001\naddress-family ipv4\n neighbor 10.10.13.1 prefix-list TEST out\n"
+        "exit\nexit\n"
     )
+    legacy = desired.replace(" address-family ipv4\n  neighbor", " neighbor")
+    assert make_plan("172.31.250.11", running(legacy), desired).commands == ""
 
 
 @pytest.mark.parametrize("current", ["", "% CLI error", "interface Ethernet1\n description test"])

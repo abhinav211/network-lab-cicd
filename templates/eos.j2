@@ -22,9 +22,12 @@ router bgp {{ bgp.asn }}
  router-id {{ router_id }}
 {% for neighbor in bgp.neighbors %}
  neighbor {{ neighbor.address }} remote-as {{ neighbor.remote_as }}
-{% if neighbor.prefix_list_out %}
- neighbor {{ neighbor.address }} prefix-list {{ neighbor.prefix_list_out }} out
-{% endif %}
 {% endfor %}
  network {{ loopback }}
+{% for neighbor in bgp.neighbors if neighbor.prefix_list_out %}
+{% if loop.first %}
+ address-family ipv4
+{% endif %}
+  neighbor {{ neighbor.address }} prefix-list {{ neighbor.prefix_list_out }} out
+{% endfor %}
 !

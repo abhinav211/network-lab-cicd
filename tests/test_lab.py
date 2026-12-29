@@ -41,7 +41,7 @@ def test_build_real_inventory_and_prepare(tmp_path):
         "ip prefix-list R1-TO-R3 seq 20 permit 10.100.1.0/24\n"
     ) in r1
     assert r1.index("ip prefix-list") < r1.index("router bgp")
-    assert " neighbor 10.10.13.1 prefix-list R1-TO-R3 out\n" in r1
+    assert " address-family ipv4\n  neighbor 10.10.13.1 prefix-list R1-TO-R3 out\n" in r1
     assert "network 10.100.1.0/24" not in r1
     for name in ("r2", "r3", "r4"):
         assert "prefix-list" not in (tmp_path / f"{name}.cfg").read_text()

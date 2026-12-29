@@ -30,6 +30,13 @@ class DevicePlan(BaseModel):
 
 
 def field_key(parents: tuple[str, ...], command: str) -> FieldKey | None:
+    if (
+        parents
+        and re.fullmatch(r"router bgp \d+", parents[0])
+        and parents[1:] in ((), ("address-family ipv4",))
+        and (neighbor_filter := re.fullmatch(r"(neighbor \S+) prefix-list \S+ out", command))
+    ):
+        return (parents[0], "address-family ipv4"), f"{neighbor_filter[1]} prefix-list out"
     if not parents:
         if command in ("ip routing", "no ip routing"):
             return parents, "ip routing"
@@ -49,10 +56,9 @@ def field_key(parents: tuple[str, ...], command: str) -> FieldKey | None:
         elif re.fullmatch(r"router bgp \d+", parents[0]):
             if command.startswith("router-id "):
                 return parents, "router-id"
-            neighbor = re.fullmatch(r"(neighbor \S+) (remote-as \d+|prefix-list \S+ out)", command)
+            neighbor = re.fullmatch(r"(neighbor \S+) remote-as \d+", command)
             if neighbor:
-                attribute = "remote-as" if " remote-as " in command else "prefix-list out"
-                return parents, f"{neighbor[1]} {attribute}"
+                return parents, f"{neighbor[1]} remote-as"
             if re.fullmatch(r"network \d+\.\d+\.\d+\.\d+/\d+", command):
                 return parents, command
     return None
@@ -100,15 +106,7 @@ def make_plan(hostname: str, running: str, desired: str) -> DevicePlan:
 
     current: dict[FieldKey, str] = {}
     for parents, command in current_lines:
-        # EOS may display a global IPv4 neighbor filter in address-family ipv4.
-        field_parents = parents
-        if (
-            len(parents) == 2
-            and parents[1] == "address-family ipv4"
-            and re.fullmatch(r"neighbor \S+ prefix-list \S+ out", command)
-        ):
-            field_parents = parents[:1]
-        key = field_key(field_parents, command)
+        key = field_key(parents, command)
         if key is not None:
             if key in current:
                 raise ValueError(f"Ambiguous running state for {key}; refusing to guess")
@@ -133,7 +131,7 @@ def make_plan(hostname: str, running: str, desired: str) -> DevicePlan:
             # EOS prefix-list sequence changes need the old rule removed first.
             if previous is not None and key[1].startswith("ip prefix-list "):
                 delta.append((parents, f"no {key[1]}"))
-            delta.append((parents, command))
+            delta.append((key[0], command))
     if not seen:
         raise ValueError("Desired configuration is empty")
     return DevicePlan(
