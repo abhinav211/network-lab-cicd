@@ -40,6 +40,8 @@ def field_key(parents: tuple[str, ...], command: str) -> FieldKey | None:
     if not parents:
         if command in ("ip routing", "no ip routing"):
             return parents, "ip routing"
+        if re.fullmatch(r"ip route \d+\.\d+\.\d+\.\d+/\d+ Null0", command):
+            return parents, command
         prefix = re.fullmatch(r"(ip prefix-list \S+ seq \d+) (permit|deny) \S+", command)
         if prefix:
             return parents, prefix[1]

@@ -42,9 +42,12 @@ def test_build_real_inventory_and_prepare(tmp_path):
     ) in r1
     assert r1.index("ip prefix-list") < r1.index("router bgp")
     assert " address-family ipv4\n  neighbor 10.10.13.1 prefix-list R1-TO-R3 out\n" in r1
-    assert "network 10.100.1.0/24" not in r1
+    assert "\nip route 10.100.1.0/24 Null0\n" in r1
+    assert "\n network 10.100.1.0/24\n" in r1
     for name in ("r2", "r3", "r4"):
-        assert "prefix-list" not in (tmp_path / f"{name}.cfg").read_text()
+        other_config = (tmp_path / f"{name}.cfg").read_text()
+        assert "prefix-list" not in other_config
+        assert "10.100.1.0/24" not in other_config
     loopback_stanza = r1.split("interface Loopback0")[1].split("!")[0]
     assert "no switchport" not in loopback_stanza
     first_build = (tmp_path / "SHA256SUMS").read_text()
@@ -146,6 +149,15 @@ def test_artifact_corruption_fails_before_connecting(tmp_path, monkeypatch):
     connection.assert_not_called()
 
 
+def test_discard_route_cannot_overlap_management_network(policy_project):
+    path = policy_project / "inventory/hosts.yaml"
+    hosts = read_yaml(path)
+    hosts["r1"]["data"]["bgp"]["originate_discard_prefixes"] = ["172.31.250.0/24"]
+    path.write_text(yaml.safe_dump(hosts))
+    with pytest.raises(ValueError, match="discard prefix.*overlaps"):
+        load_hosts(policy_project)
+
+
 def test_strict_template_reports_failure(tmp_path, monkeypatch):
     template = Mock()
     template.render.side_effect = UndefinedError("missing variable")
@@ -224,6 +236,51 @@ def test_verification_checks_routes_and_source_loopback():
     device.get_route_to.side_effect = None
     with pytest.raises(ValueError, match="missing active BGP route"):
         verify_host(task, hosts)
+
+
+@pytest.mark.parametrize("failure", [None, "covering-route", "wrong-peer", "inactive", "wrong-vrf"])
+def test_r3_must_learn_exact_test_prefix_from_r1(failure):
+    hosts = load_hosts(ROOT)
+    task = Mock()
+    task.host.name = "r3"
+    device = task.host.get_connection.return_value
+    peers = {
+        str(peer.address): {
+            "is_up": True,
+            "is_enabled": True,
+            "remote_as": peer.remote_as,
+            "local_as": 65003,
+        }
+        for peer in hosts["r3"].data.bgp.neighbors
+    }
+    device.get_bgp_neighbors.return_value = {"global": {"peers": peers}}
+    device.ping.return_value = {"success": {"probes_sent": 3, "packet_loss": 0}}
+
+    def routes(destination, protocol):
+        assert protocol == "bgp"
+        if destination != "10.100.1.0/24":
+            return {destination: [{"current_active": True}]}
+        key = "10.100.0.0/16" if failure == "covering-route" else destination
+        peer = "10.10.23.0" if failure == "wrong-peer" else "10.10.13.0"
+        return {
+            key: [
+                {
+                    "current_active": failure != "inactive",
+                    "routing_table": "blue" if failure == "wrong-vrf" else "default",
+                    "protocol_attributes": {"remote_address": peer},
+                }
+            ]
+        }
+
+    device.get_route_to.side_effect = routes
+    if failure:
+        with pytest.raises(
+            ValueError, match="missing active BGP route 10.100.1.0/24 from 10.10.13.0"
+        ):
+            verify_host(task, hosts)
+    else:
+        verify_host(task, hosts)
+        device.get_route_to.assert_any_call(destination="10.100.1.0/24", protocol="bgp")
 
 
 def test_retry_retries_failed_hosts_and_times_out(monkeypatch):

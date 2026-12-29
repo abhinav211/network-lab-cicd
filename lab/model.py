@@ -42,11 +42,13 @@ class Neighbor(Model):
     address: IPv4Address
     remote_as: ASN
     prefix_list_out: PrefixListName | None = None
+    expect_prefixes: list[IPv4Network] = Field(default_factory=list)
 
 
 class BGP(Model):
     asn: ASN
     neighbors: list[Neighbor] = Field(min_length=1)
+    originate_discard_prefixes: list[IPv4Network] = Field(default_factory=list)
 
 
 class Data(Model):
@@ -130,6 +132,14 @@ def validate_topology(hosts: dict[str, Host], topology: dict) -> None:
             if interface.address.ip not in interface.address.network.hosts():
                 raise ValueError(f"{endpoint}: unusable interface address")
             endpoints[endpoint] = (name, interface)
+
+    reserved = [subnet, *(host.data.loopback.network for host in hosts.values())]
+    reserved.extend(interface.address.network for _, interface in endpoints.values())
+    for name, host in hosts.items():
+        for prefix in host.data.bgp.originate_discard_prefixes:
+            if any(prefix.overlaps(network) for network in reserved):
+                raise ValueError(f"{name}: discard prefix {prefix} overlaps another lab network")
+            reserved.append(prefix)
 
     linked: set[str] = set()
     expected: dict[str, set[tuple[IPv4Address, int]]] = {name: set() for name in hosts}

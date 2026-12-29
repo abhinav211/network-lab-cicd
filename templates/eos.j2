@@ -18,12 +18,18 @@ ip prefix-list {{ prefix_list.name }} seq {{ entry.sequence }} {{ entry.action }
 {% endfor %}
 !
 {% endfor %}
+{% for prefix in bgp.originate_discard_prefixes %}
+ip route {{ prefix }} Null0
+{% endfor %}
 router bgp {{ bgp.asn }}
  router-id {{ router_id }}
 {% for neighbor in bgp.neighbors %}
  neighbor {{ neighbor.address }} remote-as {{ neighbor.remote_as }}
 {% endfor %}
  network {{ loopback }}
+{% for prefix in bgp.originate_discard_prefixes %}
+ network {{ prefix }}
+{% endfor %}
 {% for neighbor in bgp.neighbors if neighbor.prefix_list_out %}
 {% if loop.first %}
  address-family ipv4

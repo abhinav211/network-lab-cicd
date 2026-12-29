@@ -142,6 +142,22 @@ def verify_host(task: Task, hosts: dict[str, Host]) -> Result:
     host = hosts[task.host.name]
     device = task.host.get_connection("napalm", task.nornir.config)
     check_bgp(host, device.get_bgp_neighbors())
+    for peer in host.data.bgp.neighbors:
+        for expected in peer.expect_prefixes:
+            prefix = str(expected)
+            routes = device.get_route_to(destination=prefix, protocol="bgp")
+            if not any(
+                route["current_active"]
+                and route["routing_table"] == "default"
+                and route["protocol_attributes"]["remote_address"] == str(peer.address)
+                for route in routes.get(prefix, [])
+            ):
+                raise ValueError(
+                    f"{task.host.name}: missing active BGP route {prefix} from {peer.address}"
+                )
+            LOG.info(
+                "%s: received active BGP route %s from %s", task.host.name, prefix, peer.address
+            )
     for name, remote in hosts.items():
         if name == task.host.name:
             continue
